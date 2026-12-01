@@ -73,3 +73,5 @@ logging:
   filename: "pipeline.log"
   format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
   encoding: "utf-8"
+  max_bytes: 5242880
+  backup_count: 3
