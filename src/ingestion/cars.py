@@ -1,9 +1,9 @@
-import time
 from pathlib import Path
 import pyarrow.parquet as pq
 from huggingface_hub import HfApi, snapshot_download
 from src.utils.config import load_config, get_path
 from src.utils.logger import get_logger
+from src.utils.retry import execute_with_retry
 from src.database.connection import database_session
 from src.database.metadata import (
     utc_now,
@@ -43,31 +43,6 @@ CAR_COLUMNS = [
     "delisted_at",
     "days_on_market"
 ]
-
-
-def execute_with_retry(
-    operation,
-    max_retries: int,
-    retry_delay: int
-):
-    """Execute an operation with retry attempts."""
-
-    for attempt in range(1, max_retries + 1):
-        try:
-            return operation()
-
-        except Exception as error:
-            logger.warning(
-                "Attempt %d/%d failed: %s",
-                attempt,
-                max_retries,
-                error
-            )
-
-            if attempt == max_retries:
-                raise
-
-            time.sleep(retry_delay)
 
 
 def get_dataset_version(config: dict) -> str:

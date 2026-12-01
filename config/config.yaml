@@ -26,6 +26,7 @@ sources:
     timeout: 30
     max_retries: 3
     retry_delay: 5
+    overlap_days: 7
 
 paths:
   bronze: "data/bronze"
