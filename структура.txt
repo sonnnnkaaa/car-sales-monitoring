@@ -1,0 +1,29 @@
+car-sales-monitoring/
+├── config/
+│   └── config.yaml
+├── data/
+│   ├── bronze/
+│   ├── silver/
+│   └── gold/
+├── notebooks/
+│   └── eda.ipynb
+├── src/
+│   ├── ingestion/
+│   │   ├── cars.py
+│   │   └── exchange_rates.py
+│   ├── processing/
+│   ├── quality/
+│   ├── forecasting/
+│   └── database/
+├── dashboards/
+│   ├── analytics.py
+│   └── operations.py
+├── models/
+├── logs/
+├── tests/
+├── docs/
+├── app.py
+├── pipeline.py
+├── requirements.txt
+├── .gitignore
+└── README.md
