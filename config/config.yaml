@@ -1,0 +1,75 @@
+project:
+  name: "Car Sales Monitoring"
+  version: "1.0.0"
+  random_state: 42
+
+sources:
+  cars:
+    dataset_id: "KTHESAT/european-used-cars-sold-days-on-market"
+    file_format: "parquet"
+
+  exchange_rates:
+    base_url: "https://api.frankfurter.dev/v1"
+    base_currency: "EUR"
+    currencies:
+      - USD
+      - GBP
+      - CHF
+      - PLN
+      - JPY
+      - CNY
+    start_date: "2026-08-01"
+    timeout: 30
+    max_retries: 3
+    retry_delay: 5
+
+paths:
+  bronze: "data/bronze"
+  silver: "data/silver"
+  gold: "data/gold"
+  models: "models"
+  logs: "logs"
+  database: "data/monitoring.db"
+
+processing:
+  exchange_rate_windows:
+    - 7
+    - 30
+
+  missing_category: "unknown"
+
+quality:
+  cars:
+    min_price: 0
+    max_price: 1000000
+    min_mileage: 0
+    max_mileage: 1000000
+    min_reg_year: 1900
+    min_power: 0
+    max_power: 2000
+    duration_tolerance: 0.1
+
+  exchange_rates:
+    min_rate: 0
+    max_staleness_days: 5
+
+forecasting:
+  target: "days_on_market"
+  exclude_zero_duration: true
+  test_size: 0.2
+
+  baseline:
+    strategy: "median"
+
+  catboost:
+    iterations: 500
+    depth: 6
+    learning_rate: 0.05
+    loss_function: "MAE"
+    verbose: 100
+
+logging:
+  level: "INFO"
+  filename: "pipeline.log"
+  format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+  encoding: "utf-8"
