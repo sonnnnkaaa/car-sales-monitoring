@@ -7,6 +7,10 @@ sources:
   cars:
     dataset_id: "KTHESAT/european-used-cars-sold-days-on-market"
     file_format: "parquet"
+    revision: "main"
+    batch_size: 10000
+    max_retries: 3
+    retry_delay: 5
 
   exchange_rates:
     base_url: "https://api.frankfurter.dev/v1"
