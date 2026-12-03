@@ -194,3 +194,61 @@ CATEGORY_MAPPING = {
         ]
     }
 }
+
+def init_dictionaries() -> None:
+    """Initialize category mapping dictionaries."""
+
+    records = []
+
+    for field_name, categories in CATEGORY_MAPPING.items():
+
+        for normalized_value, raw_values in categories.items():
+
+            for raw_value in raw_values:
+
+                records.append((
+                    field_name,
+                    raw_value.strip().casefold(),
+                    normalized_value
+                ))
+
+    query = """
+        INSERT INTO ref_category_mapping (
+            field_name,
+            raw_value,
+            normalized_value
+        )
+        VALUES (?, ?, ?)
+
+        ON CONFLICT (field_name, raw_value)
+        DO UPDATE SET
+            normalized_value = excluded.normalized_value
+
+        WHERE ref_category_mapping.normalized_value
+              IS NOT excluded.normalized_value
+    """
+
+    with database_session() as connection:
+        connection.executemany(query, records)
+
+    logger.info(
+        "Category dictionaries initialized: %d mappings",
+        len(records)
+    )
+
+
+def load_category_mapping(field_name: str) -> dict:
+    """Load category mapping from the database."""
+
+    with database_session() as connection:
+
+        rows = connection.execute("""
+            SELECT raw_value, normalized_value
+            FROM ref_category_mapping
+            WHERE field_name = ?
+        """, (field_name,)).fetchall()
+
+    return {
+        row["raw_value"]: row["normalized_value"]
+        for row in rows
+    }
