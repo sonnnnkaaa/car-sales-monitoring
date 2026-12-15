@@ -1,17 +1,27 @@
 from src.utils.config import load_config
 from src.utils.logger import setup_logging, get_logger
+
 from src.database.init_db import init_database
 from src.database.metadata import (
     start_etl_run,
     finish_etl_run
 )
+
 from src.ingestion.cars import load_cars
+from src.ingestion.exchange_rates import load_exchange_rates
+
+from src.processing.dictionaries import init_dictionaries
+from src.processing.cars import process_cars
+from src.processing.exchange_rates import process_exchange_rates
+
+from src.quality.checks import run_quality_checks
 
 
 logger = get_logger(__name__)
 
 
-def main():
+def main() -> int:
+
     setup_logging()
 
     config = load_config()
@@ -22,47 +32,167 @@ def main():
         config["project"]["version"]
     )
 
-    run_id = None
+    init_database()
+
+    run_id = start_etl_run()
+
+    logger.info("ETL run ID: %d", run_id)
+
+    results = {}
+    errors = []
+
+    sources = {
+        "cars": load_cars,
+        "exchange_rates": load_exchange_rates
+    }
+
+    status = "success"
 
     try:
-        init_database()
 
-        run_id = start_etl_run()
+        # ========================================
+        # BRONZE
+        # ========================================
 
-        logger.info(
-            "ETL run ID: %d",
-            run_id
+        logger.info("===== BRONZE STAGE =====")
+
+        for source_name, load_function in sources.items():
+
+            try:
+
+                results[source_name] = load_function(run_id)
+
+            except Exception as error:
+
+                results[source_name] = {
+                    "status": "failed"
+                }
+
+                errors.append(
+                    f"{source_name}: {error}"
+                )
+
+                logger.exception(
+                    "Source %s failed",
+                    source_name
+                )
+
+        failed_count = sum(
+            result["status"] == "failed"
+            for result in results.values()
         )
 
-        # Bronze layer
-        cars_result = load_cars(run_id)
+        if failed_count == len(sources):
 
-        logger.info(
-            "Cars load result: %s",
-            cars_result
-        )
+            status = "failed"
 
-        finish_etl_run(
-            run_id,
-            status="success"
-        )
+        elif failed_count > 0:
 
-        logger.info(
-            "Pipeline finished successfully"
-        )
+            status = "partial"
 
-    except Exception as error:
-        logger.exception("Pipeline failed")
+        # ========================================
+        # SILVER
+        # ========================================
 
-        if run_id is not None:
-            finish_etl_run(
-                run_id,
-                status="failed",
-                error_message=str(error)
+        if status == "success":
+
+            logger.info("===== SILVER STAGE =====")
+
+            init_dictionaries()
+
+            results["silver_cars"] = process_cars()
+
+            results["silver_exchange_rates"] = (
+                process_exchange_rates()
             )
 
-        raise
+        else:
+
+            logger.warning(
+                "Silver stage skipped due to source failures"
+            )
+
+        # ========================================
+        # DATA QUALITY
+        # ========================================
+
+        if status == "success":
+
+            logger.info("===== QUALITY STAGE =====")
+
+            quality_stats = run_quality_checks(run_id)
+
+            results["quality"] = quality_stats
+
+            if quality_stats["failed"] > 0:
+
+                status = "failed"
+
+                errors.append(
+                    "Critical data quality violations: "
+                    f"{quality_stats['failed']}"
+                )
+
+                logger.error(
+                    "Pipeline stopped due to critical "
+                    "data quality violations"
+                )
+
+            elif quality_stats["warning"] > 0:
+
+                logger.warning(
+                    "Data quality warnings: %d",
+                    quality_stats["warning"]
+                )
+
+        # ========================================
+        # GOLD (will be implemented later)
+        # ========================================
+
+        # ========================================
+        # FORECASTING (will be implemented later)
+        # ========================================
+
+    except Exception as error:
+
+        status = "failed"
+
+        errors.append(str(error))
+
+        logger.exception("Pipeline failed")
+
+    # ============================================
+    # FINALIZATION
+    # ============================================
+
+    finish_etl_run(
+        run_id,
+        status=status,
+        error_message="; ".join(errors) if errors else None
+    )
+
+    logger.info("===== PIPELINE SUMMARY =====")
+
+    for stage_name, result in results.items():
+
+        logger.info(
+            "%s: %s",
+            stage_name,
+            result
+        )
+
+    logger.info(
+        "Pipeline finished: %s",
+        status
+    )
+
+    return {
+        "success": 0,
+        "partial": 2,
+        "failed": 1
+    }[status]
 
 
 if __name__ == "__main__":
-    main()
+
+    raise SystemExit(main())
