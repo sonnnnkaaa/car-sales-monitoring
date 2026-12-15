@@ -121,22 +121,38 @@ def clean_text(
 
 
 def repair_encoding(value: str) -> str:
-    """Try to repair common encoding errors."""
+    """Repair common encoding errors."""
 
     if not isinstance(value, str):
         return value
 
-    if any(marker in value for marker in ["Ã", "Â", "â"]):
+    for _ in range(3):
+
+        if not any(
+            marker in value
+            for marker in ["Ã", "Â", "â"]
+        ):
+            break
+
+        repaired = False
 
         for encoding in ["cp1252", "latin1"]:
 
             try:
-                return value.encode(
+                new_value = value.encode(
                     encoding
                 ).decode("utf-8")
 
+                if new_value != value:
+                    value = new_value
+                    repaired = True
+                    break
+
             except UnicodeError:
                 continue
+
+        if not repaired:
+            break
 
     return value
 
@@ -179,6 +195,19 @@ def normalize_category(
 
     keys = cleaned.str.casefold()
 
+    if field_name == "color":
+
+        keys = (
+            keys.str.replace(
+                r"\b(metallic|matt)\b",
+                "",
+                regex=True
+            )
+            .str.replace(r"\s+", " ", regex=True)
+            .str.strip()
+            .replace("", missing_category)
+        )
+
     normalized = keys.map(mapping)
 
     unmapped = (
@@ -192,7 +221,6 @@ def normalize_category(
         unmapped.sum()
     )
 
-    # Preserve unmapped categories
     return normalized.fillna(keys)
 
 
@@ -556,3 +584,17 @@ def process_cars() -> dict:
     )
 
     return stats
+
+# if __name__ == "__main__":
+
+#     from src.utils.logger import setup_logging
+#     from src.database.init_db import init_database
+#     from src.processing.dictionaries import init_dictionaries
+
+#     setup_logging()
+
+#     init_database()
+
+#     init_dictionaries()
+
+#     process_cars()
