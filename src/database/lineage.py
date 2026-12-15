@@ -419,13 +419,13 @@ def register_data_lineage():
 
     return stats
 
-if __name__ == "__main__":
+# if __name__ == "__main__":
 
-    from src.utils.logger import setup_logging
-    from src.database.init_db import init_database
+#     from src.utils.logger import setup_logging
+#     from src.database.init_db import init_database
 
-    setup_logging()
+#     setup_logging()
 
-    init_database()
+#     init_database()
 
-    register_data_lineage()
+#     register_data_lineage()

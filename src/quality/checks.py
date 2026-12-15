@@ -1042,6 +1042,43 @@ def run_quality_checks(
 
     return stats
 
+def run_gold_quality_checks(run_id):
+
+    config = load_config()
+
+    with database_session() as connection:
+
+        results = check_gold(
+            connection,
+            run_id,
+            config
+        )
+
+    stats = {
+        "total_checks": len(results),
+
+        "passed": sum(
+            result["status"] == "passed"
+            for result in results
+        ),
+
+        "warning": sum(
+            result["status"] == "warning"
+            for result in results
+        ),
+
+        "failed": sum(
+            result["status"] == "failed"
+            for result in results
+        )
+    }
+
+    logger.info(
+        "Gold quality checks completed: %s",
+        stats
+    )
+
+    return stats
 
 if __name__ == "__main__":
 

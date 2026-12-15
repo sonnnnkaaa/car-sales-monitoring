@@ -1,3 +1,4 @@
+
 from src.utils.config import load_config
 from src.utils.logger import setup_logging, get_logger
 
@@ -6,6 +7,7 @@ from src.database.metadata import (
     start_etl_run,
     finish_etl_run
 )
+from src.database.lineage import register_data_lineage
 
 from src.ingestion.cars import load_cars
 from src.ingestion.exchange_rates import load_exchange_rates
@@ -13,8 +15,13 @@ from src.ingestion.exchange_rates import load_exchange_rates
 from src.processing.dictionaries import init_dictionaries
 from src.processing.cars import process_cars
 from src.processing.exchange_rates import process_exchange_rates
+from src.processing.features import build_gold_features
+from src.processing.aggregates import build_market_aggregates
 
-from src.quality.checks import run_quality_checks
+from src.quality.checks import (
+    run_quality_checks,
+    run_gold_quality_checks
+)
 
 
 logger = get_logger(__name__)
@@ -50,9 +57,13 @@ def main() -> int:
 
     try:
 
-        # ========================================
+        # DATA LINEAGE
+
+        logger.info("===== DATA LINEAGE STAGE =====")
+
+        results["lineage"] = register_data_lineage()
+
         # BRONZE
-        # ========================================
 
         logger.info("===== BRONZE STAGE =====")
 
@@ -60,7 +71,9 @@ def main() -> int:
 
             try:
 
-                results[source_name] = load_function(run_id)
+                results[source_name] = load_function(
+                    run_id
+                )
 
             except Exception as error:
 
@@ -78,8 +91,8 @@ def main() -> int:
                 )
 
         failed_count = sum(
-            result["status"] == "failed"
-            for result in results.values()
+            results[source_name]["status"] == "failed"
+            for source_name in sources
         )
 
         if failed_count == len(sources):
@@ -90,9 +103,7 @@ def main() -> int:
 
             status = "partial"
 
-        # ========================================
         # SILVER
-        # ========================================
 
         if status == "success":
 
@@ -112,13 +123,11 @@ def main() -> int:
                 "Silver stage skipped due to source failures"
             )
 
-        # ========================================
-        # DATA QUALITY
-        # ========================================
+        # SILVER QUALITY
 
         if status == "success":
 
-            logger.info("===== QUALITY STAGE =====")
+            logger.info("===== SILVER QUALITY STAGE =====")
 
             quality_stats = run_quality_checks(run_id)
 
@@ -145,13 +154,55 @@ def main() -> int:
                     quality_stats["warning"]
                 )
 
-        # ========================================
-        # GOLD (will be implemented later)
-        # ========================================
+        # GOLD
 
-        # ========================================
-        # FORECASTING (will be implemented later)
-        # ========================================
+        if status == "success":
+
+            logger.info("===== GOLD STAGE =====")
+
+            results["gold_features"] = (
+                build_gold_features()
+            )
+
+            results["gold_aggregates"] = (
+                build_market_aggregates()
+            )
+
+        # GOLD QUALITY
+
+        if status == "success":
+
+            logger.info("===== GOLD QUALITY STAGE =====")
+
+            gold_quality_stats = run_gold_quality_checks(
+                run_id
+            )
+
+            results["gold_quality"] = gold_quality_stats
+
+            if gold_quality_stats["failed"] > 0:
+
+                status = "failed"
+
+                errors.append(
+                    "Critical Gold data quality violations: "
+                    f"{gold_quality_stats['failed']}"
+                )
+
+                logger.error(
+                    "Pipeline stopped due to Gold "
+                    "quality violations"
+                )
+
+            elif gold_quality_stats["warning"] > 0:
+
+                logger.warning(
+                    "Gold data quality warnings: %d",
+                    gold_quality_stats["warning"]
+                )
+
+        # FORECASTING
+        # Will be implemented later
 
     except Exception as error:
 
@@ -160,10 +211,6 @@ def main() -> int:
         errors.append(str(error))
 
         logger.exception("Pipeline failed")
-
-    # ============================================
-    # FINALIZATION
-    # ============================================
 
     finish_etl_run(
         run_id,
@@ -181,10 +228,7 @@ def main() -> int:
             result
         )
 
-    logger.info(
-        "Pipeline finished: %s",
-        status
-    )
+    logger.info("Pipeline finished: %s", status)
 
     return {
         "success": 0,
