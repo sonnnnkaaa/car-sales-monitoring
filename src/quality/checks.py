@@ -668,14 +668,313 @@ def check_cross_source(
 
     return results
 
+def check_gold_exchange_rates(
+    connection,
+    run_id,
+    config
+):
 
-def run_quality_checks(run_id: int) -> dict:
-    """Execute all data quality checks."""
+    results = []
 
-    logger.info(
-        "Starting data quality checks for ETL run %d",
-        run_id
+    source_config = config["sources"]["exchange_rates"]
+
+    base_currency = source_config["base_currency"]
+    currencies = source_config["currencies"]
+
+    exchange_columns = []
+    comparison_queries = []
+
+    for currency in currencies:
+
+        prefix = currency.lower()
+
+        columns = {
+            f"{base_currency.lower()}_{prefix}": "rate",
+            f"{prefix}_change_7d": "change_7d",
+            f"{prefix}_change_30d": "change_30d",
+            f"{prefix}_volatility_30d": "volatility_30d"
+        }
+
+        exchange_columns.extend(columns.keys())
+
+        conditions = " OR ".join(
+            f"g.{gold_column} IS NOT s.{silver_column}"
+            for gold_column, silver_column
+            in columns.items()
+        )
+
+        comparison_queries.append(
+            f"""
+            SELECT
+                COUNT(*) AS total_rows,
+                COUNT(
+                    CASE WHEN
+                        s.calendar_date IS NULL
+                        OR {conditions}
+                    THEN 1 END
+                ) AS failed_rows
+            FROM gold_car_features g
+            LEFT JOIN silver_exchange_rates s
+                ON s.calendar_date =
+                    DATE(g.observation_date, '-1 day')
+                AND s.base_currency = ?
+                AND s.quote_currency = ?
+            """
+        )
+
+    missing_condition = " OR ".join(
+        f"{column} IS NULL"
+        for column in exchange_columns
     )
+
+    completeness_query = f"""
+        SELECT
+            COUNT(*) AS total_rows,
+            COUNT(
+                CASE WHEN {missing_condition}
+                THEN 1 END
+            ) AS failed_rows
+        FROM gold_car_features
+    """
+
+    results.append(
+        execute_check(
+            connection,
+            run_id,
+            table_name="gold_car_features",
+            check_name="exchange_features_completeness",
+            check_type="completeness",
+            query=completeness_query,
+            severity="failed",
+            details="All exchange rate features must be present"
+        )
+    )
+
+    union_query = " UNION ALL ".join(
+        comparison_queries
+    )
+
+    consistency_query = f"""
+        SELECT
+            SUM(total_rows) AS total_rows,
+            SUM(failed_rows) AS failed_rows
+        FROM (
+            {union_query}
+        )
+    """
+
+    params = tuple(
+        value
+        for currency in currencies
+        for value in (base_currency, currency)
+    )
+
+    results.append(
+        execute_check(
+            connection,
+            run_id,
+            table_name="gold_car_features",
+            check_name="exchange_features_consistency",
+            check_type="consistency",
+            query=consistency_query,
+            severity="failed",
+            params=params,
+            details="Exchange features must match previous calendar day"
+        )
+    )
+
+    return results
+
+def check_gold(connection, run_id, config):
+
+    results = []
+
+    for table_name in [
+        "gold_car_features",
+        "gold_market_daily"
+    ]:
+
+        results.append(
+            check_table_not_empty(
+                connection,
+                run_id,
+                table_name
+            )
+        )
+
+    checks = [
+        (
+            "gold_car_features",
+            "feature_row_consistency",
+            "consistency",
+            """
+            SELECT
+                (
+                    SELECT COUNT(*)
+                    FROM silver_cars
+                ) + (
+                    SELECT COUNT(*)
+                    FROM gold_car_features
+                ) AS total_rows,
+
+                (
+                    SELECT COUNT(*)
+                    FROM silver_cars s
+                    LEFT JOIN gold_car_features g
+                        ON s.source_site = g.source_site
+                        AND s.id = g.id
+                    WHERE g.id IS NULL
+                ) + (
+                    SELECT COUNT(*)
+                    FROM gold_car_features g
+                    LEFT JOIN silver_cars s
+                        ON g.source_site = s.source_site
+                        AND g.id = s.id
+                    WHERE s.id IS NULL
+                ) AS failed_rows
+            """,
+            "Silver and Gold listing keys must match"
+        ),
+        (
+            "gold_car_features",
+            "training_flag_consistency",
+            "consistency",
+            """
+            SELECT
+                COUNT(*) AS total_rows,
+                COUNT(
+                    CASE WHEN
+                        g.is_valid_for_training
+                            IS NOT s.is_valid_for_training
+                        OR g.days_on_market
+                            IS NOT s.days_on_market
+                        OR g.observation_date
+                            IS NOT s.observation_date
+                    THEN 1 END
+                ) AS failed_rows
+            FROM gold_car_features g
+            JOIN silver_cars s
+                ON g.source_site = s.source_site
+                AND g.id = s.id
+            """,
+            "Training flags, dates and target must match Silver"
+        ),
+        (
+            "gold_market_daily",
+            "aggregate_count_consistency",
+            "consistency",
+            """
+            WITH silver AS (
+                SELECT
+                    COUNT(*) AS total_listings,
+                    SUM(is_valid_for_training)
+                        AS valid_listings,
+                    SUM(is_zero_duration)
+                        AS zero_duration
+                FROM silver_cars
+            ),
+            gold AS (
+                SELECT
+                    SUM(listing_count)
+                        AS total_listings,
+                    SUM(valid_listing_count)
+                        AS valid_listings,
+                    SUM(zero_duration_count)
+                        AS zero_duration
+                FROM gold_market_daily
+            )
+            SELECT
+                3 AS total_rows,
+                (
+                    silver.total_listings
+                        IS NOT gold.total_listings
+                ) + (
+                    silver.valid_listings
+                        IS NOT gold.valid_listings
+                ) + (
+                    silver.zero_duration
+                        IS NOT gold.zero_duration
+                ) AS failed_rows
+            FROM silver, gold
+            """,
+            "Aggregate counts must match Silver"
+        ),
+        (
+            "gold_market_daily",
+            "aggregate_validity",
+            "validity",
+            """
+            SELECT
+                COUNT(*) AS total_rows,
+                COUNT(
+                    CASE WHEN
+                        listing_count <= 0
+                        OR valid_listing_count > listing_count
+                        OR valid_listing_count < 0
+                        OR zero_duration_count > listing_count
+                        OR zero_duration_count < 0
+                        OR avg_price < 0
+                        OR median_price < 0
+                        OR avg_days_on_market < 0
+                        OR median_days_on_market < 0
+                        OR (
+                            valid_listing_count = 0
+                            AND (
+                                avg_days_on_market IS NOT NULL
+                                OR median_days_on_market IS NOT NULL
+                            )
+                        )
+                        OR (
+                            valid_listing_count > 0
+                            AND (
+                                avg_days_on_market IS NULL
+                                OR median_days_on_market IS NULL
+                            )
+                        )
+                    THEN 1 END
+                ) AS failed_rows
+            FROM gold_market_daily
+            """,
+            "Market aggregates must be logically consistent"
+        )
+    ]
+
+    for (
+        table_name,
+        check_name,
+        check_type,
+        query,
+        details
+    ) in checks:
+
+        results.append(
+            execute_check(
+                connection,
+                run_id,
+                table_name=table_name,
+                check_name=check_name,
+                check_type=check_type,
+                query=query,
+                severity="failed",
+                details=details
+            )
+        )
+
+    results.extend(
+        check_gold_exchange_rates(
+            connection,
+            run_id,
+            config
+        )
+    )
+
+    return results
+
+
+def run_quality_checks(
+    run_id,
+    include_gold=False
+):
 
     config = load_config()
 
@@ -706,6 +1005,16 @@ def run_quality_checks(run_id: int) -> dict:
                 config
             )
         )
+
+        if include_gold:
+
+            results.extend(
+                check_gold(
+                    connection,
+                    run_id,
+                    config
+                )
+            )
 
     stats = {
         "total_checks": len(results),
@@ -747,7 +1056,10 @@ if __name__ == "__main__":
 
     try:
 
-        stats = run_quality_checks(run_id)
+        stats = run_quality_checks(
+            run_id,
+            include_gold=True
+        )
 
         if stats["failed"] > 0:
 
