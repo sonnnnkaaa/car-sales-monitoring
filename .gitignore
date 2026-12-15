@@ -1,7 +1,40 @@
-.venv
-data
-__pycache__
-logs
-*.log
-models/run_*/
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data
+data/bronze/*
+data/silver/*
+data/gold/*
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Trained models
+models/*
 catboost_info/
+
+# Logs
+logs/*
+
+# Keep directory structure
+!.gitkeep
+
+# Local configuration and secrets
+.env
+.streamlit/secrets.toml
+
+# Operating system
+.DS_Store
+Thumbs.db
