@@ -419,13 +419,161 @@ def register_data_lineage():
 
     return stats
 
-# if __name__ == "__main__":
+def register_forecasting_lineage():
 
-#     from src.utils.logger import setup_logging
-#     from src.database.init_db import init_database
+    rules = [
+        (
+            "gold_car_features",
+            "is_valid_for_training",
+            "gold_model_runs",
+            "train_rows",
+            "filter_and_temporal_split",
+            "Количество записей обучающей выборки"
+        ),
+        (
+            "gold_car_features",
+            "is_valid_for_training",
+            "gold_model_runs",
+            "test_rows",
+            "filter_and_temporal_split",
+            "Количество записей тестовой выборки"
+        ),
+        (
+            "gold_car_features",
+            "observation_date",
+            "gold_model_runs",
+            "train_start",
+            "min",
+            "Начало обучающего периода"
+        ),
+        (
+            "gold_car_features",
+            "observation_date",
+            "gold_model_runs",
+            "train_end",
+            "max",
+            "Конец обучающего периода"
+        ),
+        (
+            "gold_car_features",
+            "observation_date",
+            "gold_model_runs",
+            "test_start",
+            "min",
+            "Начало тестового периода"
+        ),
+        (
+            "gold_car_features",
+            "observation_date",
+            "gold_model_runs",
+            "test_end",
+            "max",
+            "Конец тестового периода"
+        ),
+        (
+            "silver_cars",
+            "delisted_at",
+            "gold_model_runs",
+            "train_rows",
+            "temporal_filter",
+            "Исключение незавершённых к границе обучения наблюдений"
+        ),
+        (
+            "config/config.yaml",
+            "forecasting",
+            "gold_model_runs",
+            "parameters",
+            "model_configuration",
+            "Параметры обучения модели"
+        ),
+        (
+            "src/forecasting/dataset.py",
+            "get_feature_columns",
+            "gold_model_runs",
+            "feature_set",
+            "feature_selection",
+            "Список использованных признаков"
+        ),
+        (
+            "gold_car_features",
+            "source_site",
+            "gold_predictions",
+            "source_site",
+            "direct",
+            "Источник объявления"
+        ),
+        (
+            "gold_car_features",
+            "id",
+            "gold_predictions",
+            "car_id",
+            "direct",
+            "Идентификатор объявления"
+        ),
+        (
+            "gold_car_features",
+            "days_on_market",
+            "gold_predictions",
+            "actual_days",
+            "direct",
+            "Фактический срок наблюдения"
+        ),
+        (
+            "gold_car_features",
+            "days_on_market",
+            "gold_predictions",
+            "predicted_days",
+            "baseline_median",
+            "Медиана целевой переменной обучающей выборки"
+        ),
+        (
+            "gold_car_features",
+            "selected_features",
+            "gold_predictions",
+            "predicted_days",
+            "catboost_regression",
+            "Прогноз обученной модели CatBoost"
+        ),
+        (
+            "gold_predictions",
+            "actual_days, predicted_days",
+            "gold_model_metrics",
+            "metric_value",
+            "model_evaluation",
+            "Расчёт MAE, RMSE, MedAE и R2"
+        )
+    ]
 
-#     setup_logging()
+    with database_session() as connection:
 
-#     init_database()
+        connection.executemany(
+            """
+            INSERT INTO data_lineage (
+                source_name,
+                source_field,
+                target_table,
+                target_field,
+                transformation,
+                description
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
 
-#     register_data_lineage()
+            ON CONFLICT (
+                source_name,
+                source_field,
+                target_table,
+                target_field
+            )
+            DO UPDATE SET
+                transformation = excluded.transformation,
+                description = excluded.description
+            """,
+            rules
+        )
+
+    logger.info(
+        "Forecasting lineage registered: %d rules",
+        len(rules)
+    )
+
+    return len(rules)

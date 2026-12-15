@@ -1,4 +1,4 @@
-
+from src.forecasting.train import train_models
 from src.utils.config import load_config
 from src.utils.logger import setup_logging, get_logger
 
@@ -201,8 +201,20 @@ def main() -> int:
                     gold_quality_stats["warning"]
                 )
 
-        # FORECASTING
-        # Will be implemented later
+        logger.info(
+            "Starting forecasting stage"
+        )
+
+        forecasting_stats = train_models(run_id)
+
+        logger.info(
+            "Forecasting completed: "
+            "models=%d, predictions=%d, best_model=%s",
+
+            forecasting_stats["models_trained"],
+            forecasting_stats["predictions_saved"],
+            forecasting_stats["best_model_by_mae"]
+        )
 
     except Exception as error:
 

@@ -3,3 +3,5 @@ data
 __pycache__
 logs
 *.log
+models/run_*/
+catboost_info/
