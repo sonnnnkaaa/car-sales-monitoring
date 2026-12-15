@@ -75,6 +75,29 @@ CATEGORY_MAPPING = {
         "hydrogen": [
             "Hydrogen",
             "Wasserstoff"
+        ],
+        "hybrid_petrol": [
+            "mhev-petrol",
+            "phev-petrol",
+            "hev-petrol"
+        ],
+
+        "hybrid_diesel": [
+            "mhev-diesel",
+            "phev-diesel",
+            "hev-diesel"
+        ],
+
+        "cng": [
+            "cng-petrol"
+        ],
+
+        "ethanol": [
+            "ethanol-petrol"
+        ],
+
+        "unknown": [
+            "h"
         ]
     },
 

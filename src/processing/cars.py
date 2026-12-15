@@ -318,10 +318,9 @@ def process_numeric(
 
     # Mileage anomalies
     df["is_mileage_anomaly"] = (
-        df["mileage_km"].isna()
-        | (df["mileage_km"] < rules["min_mileage"])
+        (df["mileage_km"] < rules["min_mileage"])
         | (df["mileage_km"] > rules["max_mileage"])
-    ).astype(int)
+    ).fillna(False).astype(int)
 
     # Invalid power values
     invalid_power = (
@@ -357,11 +356,7 @@ def process_numeric(
     return df
 
 
-def mark_training_records(
-    df: pd.DataFrame,
-    config: dict
-) -> pd.DataFrame:
-    """Mark records suitable for model training."""
+def mark_training_records(df, config):
 
     rules = config["quality"]["cars"]
 
@@ -374,15 +369,11 @@ def mark_training_records(
         )
         & (df["is_price_anomaly"] == 0)
         & (df["is_mileage_anomaly"] == 0)
-        & df["vehicle_age"].notna()
     )
 
     if config["forecasting"]["exclude_zero_duration"]:
 
-        valid = (
-            valid
-            & (df["days_on_market"] > 0)
-        )
+        valid = valid & (df["days_on_market"] > 0)
 
     df["is_valid_for_training"] = valid.astype(int)
 
@@ -575,7 +566,9 @@ def process_cars() -> dict:
         ),
         "valid_for_training": int(
             df["is_valid_for_training"].sum()
-        )
+        ),
+        "missing_mileage": int(df["mileage_km"].isna().sum()),
+        "missing_age": int(df["vehicle_age"].isna().sum())
     }
 
     logger.info(

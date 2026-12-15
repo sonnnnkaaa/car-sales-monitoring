@@ -44,6 +44,21 @@ CAR_COLUMNS = [
     "days_on_market"
 ]
 
+COLUMN_ALIASES = {
+    "listing_id": "id",
+    "source_portal": "source_site",
+    "country": "seller_country",
+    "last_price_eur": "price_eur",
+    "body_color": "color",
+    "observed_days_on_market": "days_on_market"
+}
+
+OPTIONAL_COLUMNS = {
+    "model_group",
+    "price_evaluation",
+    "accident_free"
+}
+
 
 def get_dataset_version(config: dict) -> str:
     """Get the current dataset commit SHA."""
@@ -121,18 +136,57 @@ def download_dataset(
     return files
 
 
+def resolve_columns(columns: list) -> dict:
+    """Map source columns to the Bronze schema."""
+
+    mapping = {
+        column: column
+        for column in columns
+        if column in CAR_COLUMNS
+    }
+
+    for source_column, target_column in COLUMN_ALIASES.items():
+
+        if (
+            source_column in columns
+            and target_column not in mapping
+        ):
+
+            mapping[target_column] = source_column
+
+    missing = (
+        set(CAR_COLUMNS)
+        - set(mapping)
+        - OPTIONAL_COLUMNS
+    )
+
+    if missing:
+
+        raise ValueError(
+            f"Missing required columns: {missing}"
+        )
+
+    optional_missing = (
+        OPTIONAL_COLUMNS - set(mapping)
+    )
+
+    if optional_missing:
+
+        logger.info(
+            "Optional columns missing: %s",
+            sorted(optional_missing)
+        )
+
+    return mapping
+
+
 def insert_cars(
     connection,
-    files: list[Path],
+    files,
     load_id: int,
     batch_size: int
 ) -> dict:
-    """Insert new car records into Bronze."""
-
-    rows_received = 0
-    rows_inserted = 0
-
-    loaded_at = utc_now()
+    """Insert car records from supported Parquet schemas."""
 
     columns = CAR_COLUMNS + [
         "loaded_at",
@@ -148,74 +202,79 @@ def insert_cars(
             {", ".join(columns)}
         )
         VALUES ({placeholders})
+
         ON CONFLICT (source_site, id)
         DO NOTHING
     """
 
+    rows_received = 0
+    rows_inserted = 0
+
+    loaded_at = utc_now()
+
     for file in files:
+
+        parquet_file = pq.ParquetFile(file)
+
         logger.info(
             "Processing file: %s",
             file.name
         )
 
-        parquet_file = pq.ParquetFile(file)
-
-        missing_columns = (
-            set(CAR_COLUMNS)
-            - set(parquet_file.schema_arrow.names)
+        mapping = resolve_columns(
+            parquet_file.schema_arrow.names
         )
 
-        if missing_columns:
-            raise ValueError(
-                f"Missing columns: {missing_columns}"
-            )
+        logger.info(
+            "File contains %d records",
+            parquet_file.metadata.num_rows
+        )
 
         for batch in parquet_file.iter_batches(
             batch_size=batch_size,
-            columns=CAR_COLUMNS
+            columns=list(mapping.values())
         ):
-            records = batch.to_pylist()
 
-            values = [
-                tuple(
-                    record[column]
+            records = []
+
+            for row in batch.to_pylist():
+
+                values = [
+                    row.get(mapping[column])
+                    if column in mapping
+                    else None
                     for column in CAR_COLUMNS
-                ) + (loaded_at, load_id)
-                for record in records
-            ]
+                ]
+
+                values.extend([
+                    loaded_at,
+                    load_id
+                ])
+
+                records.append(tuple(values))
 
             before = connection.total_changes
 
             connection.executemany(
                 query,
-                values
+                records
             )
 
             inserted = (
                 connection.total_changes - before
             )
 
-            rows_received += len(values)
+            rows_received += len(records)
+
             rows_inserted += inserted
 
-            logger.debug(
-                "Batch: received=%d, inserted=%d",
-                len(values),
-                inserted
-            )
-
-        logger.info(
-            "Total processed: %d records",
-            rows_received
-        )
+    rows_skipped = rows_received - rows_inserted
 
     return {
         "rows_received": rows_received,
         "rows_inserted": rows_inserted,
         "rows_updated": 0,
-        "rows_skipped": (
-            rows_received - rows_inserted
-        )
+        "rows_skipped": rows_skipped
     }
 
 

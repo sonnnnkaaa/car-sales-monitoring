@@ -227,6 +227,18 @@ def check_cars(
             "completeness",
             "power_hp IS NULL",
             "Missing or invalid engine power"
+        ),
+        (
+            "missing_mileage",
+            "completeness",
+            "mileage_km IS NULL",
+            "Missing vehicle mileage"
+        ),
+        (
+            "missing_vehicle_age",
+            "completeness",
+            "vehicle_age IS NULL",
+            "Missing or invalid vehicle age"
         )
     ]
 
@@ -295,7 +307,6 @@ def check_cars(
                         OR duration_difference > ?
                         OR is_price_anomaly = 1
                         OR is_mileage_anomaly = 1
-                        OR vehicle_age IS NULL
                         {zero_condition}
                     THEN 1 END
                 ) AS failed_rows
